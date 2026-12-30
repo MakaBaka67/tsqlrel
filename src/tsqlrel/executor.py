@@ -75,8 +75,30 @@ def normalise_rows(rows: list, ordered: bool) -> tuple:
     return tuple(keys) if ordered else tuple(sorted(keys))
 
 
+# Treat SQLite strings, quoted identifiers and comments as whole tokens so
+# their contents cannot change the nesting depth or introduce keywords.
+_SQL_TOKEN = re.compile(
+    r"""--[^\n]*|/\*.*?(?:\*/|\Z)|'(?:''|[^'])*'|"(?:""|[^"])*"|`(?:``|[^`])*`|\[[^]]*\]|[\w$]+|\S""",
+    re.S,
+)
+
+
 def has_order_by(sql: str) -> bool:
-    return bool(re.search(r"\border\s+by\b", sql or "", re.I))
+    """Only an outer ORDER BY constrains the order of the result rows."""
+    depth = 0
+    previous = ""
+    for match in _SQL_TOKEN.finditer(sql or ""):
+        token = match.group()
+        if token.startswith(("--", "/*")):
+            continue
+        if token == "(":
+            depth += 1
+        elif token == ")":
+            depth -= 1
+        elif depth == 0 and previous == "order" and token.lower() == "by":
+            return True
+        previous = token.lower()
+    return False
 
 
 def result_signature(res: ExecResult, ordered: bool = False):

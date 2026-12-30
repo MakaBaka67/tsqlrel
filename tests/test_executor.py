@@ -1,5 +1,5 @@
 import sqlite3, tempfile, os
-from tsqlrel.executor import execute_sql, results_match, result_signature
+from tsqlrel.executor import ExecResult, execute_sql, has_order_by, results_match, result_signature
 
 
 def _db():
@@ -40,6 +40,27 @@ def test_match_semantics():
     assert results_match(execute_sql(p, "SELECT b, a FROM t"), execute_sql(p, "SELECT a, b FROM t"), "SELECT a, b FROM t")
     assert not results_match(execute_sql(p, "SELECT a FROM t WHERE a>1"), execute_sql(p, "SELECT a FROM t"), "SELECT a FROM t")
     assert result_signature(execute_sql(p, "SELECT zzz FROM t")) is None
+
+
+def test_only_outer_order_by_controls_row_order():
+    p = _db()
+    for sql in [
+        "SELECT a, 'it''s (order by)' AS note FROM t",
+        'SELECT a AS "order by" FROM t',
+        "SELECT a FROM t -- order by a",
+        "SELECT a FROM t /* order by a */",
+        "SELECT a FROM (SELECT a FROM t ORDER BY a)",
+        "SELECT a, row_number() OVER (ORDER BY a) FROM t",
+    ]:
+        gold = execute_sql(p, sql)
+        assert gold.ok, sql
+        reversed_rows = ExecResult(True, gold.rows[::-1], "none")
+        assert results_match(reversed_rows, gold, sql), sql
+
+    sql = "SELECT a FROM (SELECT a FROM t ORDER BY a) OrDeR /* sort */ BY a DESC"
+    gold = execute_sql(p, sql)
+    assert gold.ok and has_order_by(sql)
+    assert not results_match(ExecResult(True, gold.rows[::-1], "none"), gold, sql)
 
 
 def test_result_types():
